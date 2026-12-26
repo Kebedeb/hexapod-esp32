@@ -95,11 +95,12 @@ Movement logic (IK, gaits, joystick modes) comes from the Python. Known Python b
 - **Buck #2 (Mini560, 5 V):** feeds the ESP32 **5V/VIN pin** and the **2 direct servos**
 - **Capacitors:** 1000 µF across each servo rail
 - **Ground:** all grounds common (both bucks, PCA9685, ESP32, direct servos)
+- **ESP32 5V feed:** buck #2 → ESP32 5V/VIN through **its own JST connector**, unplugged whenever USB is connected (until we confirm the board has a USB diode). The direct servos keep their own connection to buck #2.
 - **PCA9685 VCC (logic):** from the ESP32's **3.3 V** pin
 - **Low battery:** the Mini560 needs about 2 V of headroom, so its output sags once the pack drops below about 7 V
 
 ### Remote (pins taken from `legacy/remote_py/sender.py`)
-- **MCU:** ESP32 dev board, 1 × 18500 cell + 1S 5 V/2 A USB-C boost/charge module
+- **MCU:** ESP32 dev board, 1 × 18500 cell + 1S 5 V/2 A USB-C boost/charge module → ESP32 5V/VIN pin (same USB rule as the robot)
 - **Joystick:** X = GPIO35, Y = GPIO34 (ADC1, 11 dB attenuation)
 - **Buttons:** INPUT_PULLUP, active low
   - b0 = GPIO32 (joystick press)
@@ -283,10 +284,24 @@ Port of `parse_and_update()`.
 - **Values:** typed parsing (`strtol` / `strtof`) that accepts negative numbers and decimals and rejects junk. Unknown keys are ignored.
 - **J_XY:** keep the four joystick-mode formulas, but **don't round the angle to whole radians**. The radius is still clamped to 100.
 - **Mode side effects:** shift sets `motion_smooth_rate = .35`, tilt sets `.55`.
+- **Mode change resets:** leaving `tilt` sets rx/ry to 0; leaving `shift` sets dx/dy to 0.
+- **Range clamps** (out-of-range values are clamped and reported in the return value, so the caller can log them):
+
+  | Key | Range | Key | Range |
+  |---|---|---|---|
+  | speed | 0–100 | ce_value | 0–100 |
+  | height | 60–160 | turn_angle | −30–30 |
+  | spread | 70–140 | dx, dy | −60–60 |
+  | raise | 0–90 | rx, ry | −50–50 |
+  | espi | 20–500 | rz | −30–30 |
+  | leg_num | 0–5 | coxa / femur / tibia | IK limits |
+
 - **No I/O:** pure function, `parse(const char*, RobotState&)`.
 
 ### `src/robot/servo_out`
 The only file that touches servo hardware.
+- **First action at boot:** send "all outputs off" (ALL_LED_OFF) to the PCA9685 over I2C. This covers an ESP32 reset while the PCA keeps power and keeps driving its last pulses. OE on GPIO27 is a second safeguard.
+- **Per-joint mechanical limits:** every pulse is clamped to that joint's measured min/max angle (from `calibration.h`, measured in Phase 2), and also to 500–2500 µs.
 - **PCA9685:** Adafruit driver, 50 Hz, `setOscillatorFrequency(PCA_OSC_HZ)` with the value measured in `pca_cal`.
 - **Direct servos:** GPIO25/26 via ESP32Servo (the same library the trims were measured with).
 - **`writeAll(angles[6][3])`:** converts each angle with `servo_math`.
@@ -305,7 +320,7 @@ Runs at 50 Hz on core 1 using `vTaskDelayUntil`.
 
 ### `src/robot/command_task`
 - **Parsing:** drains the queue and calls `command_parser` on the shared state, under the mutex.
-- **Failsafe:** if no message arrives within `FAILSAFE_MS` (default 500), set `gait = STOP` and blink the LED. A new message restores the link but **doesn't** resume a gait; the remote has to send the gait again. The legacy remote does this anyway with every mode button.
+- **Failsafe:** if no message arrives within `FAILSAFE_MS` (default 500), **zero the motion inputs** (`speed`, `dx`, `dy`, `turn_angle`) and blink the LED. Gait, height, spread and tilt are left as they are. In WALK this means the robot finishes its step and stands still. The next message from the remote resumes control, with no need to resend the gait.
 - **Status LED:** solid while the link is alive.
 
 ### `src/robot/gait_task` and `gaits/`
@@ -316,7 +331,7 @@ A 100 Hz loop that calls `active->update(now)`. On a gait change it calls `exit(
   - When `speed ≤ 0` and the legs are mid-step (frames 0 or 2), finish the step at speed 25.
   - When `speed ≤ 0` and the legs are grounded (frames 1 or 3), stop lifting and hold, with all feet down and the body shifted by −dx/−dy.
   - Document any deviation from this.
-- **`gait_ce`:** maps `ce_value` 0..100 to femur 94..0 and tibia −113..0, coxa 0. It **must go through the interpolator** (the Python snapped instantly and relied on USC-1 smoothing). Values are clamped by `servo_math`.
+- **`gait_ce`:** maps `ce_value` 0..100 from the collapse pose to femur 0 / tibia 0, coxa 0. The collapse pose is the legacy femur 94 / tibia −113, **limited to the mechanical limits measured in Phase 2**. A new `ce_value` mid-move simply retargets. It **must go through the interpolator** (the Python snapped instantly and relied on USC-1 smoothing). Values are clamped by `servo_math`.
 - **`gait_wave`:** one implementation, with the waving leg as a parameter (wavl = leg 4, wavr = leg 5). It ends by switching to WALK, as in the Python.
 - **`gait_leg`:** bounds-check `leg_num` (0–5).
 - **ROLL:** not ported. If received, it's treated as STOP and logged.
@@ -408,10 +423,13 @@ Port of `sender.py`, with the **same messages and the same button mapping**:
 | 3 | Joystick angle rounded to whole radians (7 directions) | Continuous angle |
 | 4 | `isdigit()` parsing turned negatives and decimals into strings, which could crash threads | Typed parsing |
 | 5 | CE and ROLL snapped angles instantly | CE interpolated; ROLL removed |
-| 6 | No link-loss handling for ESP-NOW | Failsafe → STOP |
+| 6 | No link-loss handling for ESP-NOW | Failsafe (see #12) |
 | 7 | Busy loops in gaits | State machines with ticks |
 | 8 | Remote buttons re-trigger while held | Edge-detected |
 | 9 | Servo smoothing done by USC-1 (`T150`) | Done in `motion_task` |
+| 10 | rx/ry stay set after leaving tilt (walks tilted); dx/dy stay set after leaving shift | Reset on leaving that mode |
+| 11 | No range checks on any value | Clamped to the parser ranges (section 7) |
+| 12 | Link loss ignored | Failsafe zeroes motion inputs (section 7) |
 
 ---
 
@@ -423,7 +441,7 @@ Each phase ends with native tests passing, `report.md` updated, and Biruk's hard
 |---|---|---|
 | **0. Scaffold** | Folder tree, `platformio.ini` envs, `CLAUDE.md`, `.gitignore` (legacy/), empty `report.md`/`hw_exp.md` skeletons, `docs/protocol.md` from the Python, move the centering sketch to `tools/servo_center`, `lib/protocol` + `robot_state.h` | All envs build. `servo_center` still works. |
 | **1. Power + PCA** | `pca_cal` tool; `hw_exp.md` power and PCA wiring sections | Wire power per `hw_exp.md`; measure both buck outputs (5.0–5.3 V) with no load; run `pca_cal` and record the oscillator value |
-| **2. Servo layer** | `servo_math` (+ tests), `calibration.h`, `servo_out`, soft start, a minimal robot `main` that holds the reference pose; serial commands `servo <leg> <joint> <deg>` and `pose ref` | Every joint sits in its reference pose; each joint moves the right way for + angles; nothing snaps at power-on |
+| **2. Servo layer** | `servo_math` (+ tests), `calibration.h` (trims + per-joint mechanical limits), `servo_out` (ALL_LED_OFF at boot, clamps), soft start, a minimal robot `main` that holds the reference pose; serial commands `servo <leg> <joint> <deg>`, `jog <leg> <joint> <±deg>` and `pose ref` | Every joint sits in its reference pose; each joint moves the right way for + angles; nothing snaps at power-on; **measure mechanical limits**: jog each femur up and each tibia inward in 2° steps until contact or strain, and record the last safe angle |
 | **3. Kinematics** | `kinematics` + golden tests from `scripts/gen_golden.py`; serial command `foot <leg> <x> <y> <z>` | Commanded foot positions look right on each leg |
 | **4. Motion + comms** | `interpolator` (+ tests), `motion_task`, `comms`, `command_parser` (+ tests), `command_task`, failsafe | Stand/sit via serial; smooth moves; type protocol lines in the serial monitor; **existing Python remote** drives shift/tilt; failsafe triggers when the remote is switched off |
 | **5. Gaits** | gait task + STOP, CE, WALK, wave, LEG | Lifted: each gait looks right. Then on the floor: walk, steer, sides, height modes |
@@ -492,4 +510,6 @@ Claude Code generates this from the real constants in `config.h`, `calibration.h
 - [ ] Biruk: confirm which remote ring button is unwired (the 7th input)
 - [ ] Biruk: decide which physical leg is leg 0 and mark it on the body
 - [ ] Phase 1: PCA9685 oscillator value
+- [ ] Biruk: PCA9685 OE-to-GND resistance; whether the ESP32 board has a USB diode
+- [ ] Phase 2: per-joint mechanical limits
 - [ ] Phase 5: retune `espi`, speed mapping and smoothing on the real robot
