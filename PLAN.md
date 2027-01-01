@@ -25,23 +25,30 @@ Movement logic (IK, gaits, joystick modes) comes from the Python. Known Python b
 |---|---|
 | **Biruk** | Runs Claude Code, flashes, tests on hardware, reports results, syncs the repo and `report.md` to the planning chat |
 | **Planning chat (claude.ai)** | Owns this plan, writes each phase's prompt for Claude Code, reviews `report.md` and diffs, decides on changes |
-| **Claude Code** | Implements one phase at a time in the repo, writes tests, keeps `report.md` and `hw_exp.md` current |
+| **Claude Code** | Implements one phase at a time in the repo, keeps `report.md` and `hw_exp.md` current |
 
 ### The loop (one iteration per phase)
 1. Planning chat writes the phase prompt.
 2. Biruk creates the phase branch named in the prompt.
-3. Claude Code implements the phase, runs native tests, and updates `report.md` (and `hw_exp.md` if wiring is affected). It **proposes** the commits in `report.md` but never commits or pushes.
-4. Biruk commits and pushes using the proposed messages, flashes, runs the hardware checks listed for that phase, and adds the results to the phase's "Hardware test results" section in `report.md`.
+3. Claude Code implements the phase, makes sure every touched env builds, and updates `report.md` (and `hw_exp.md` if wiring is affected). It **proposes** the commits in `report.md` but never commits or pushes.
+4. Biruk commits and pushes using the proposed messages, flashes, runs the hardware checks listed for that phase, and adds the results to the "Hands-on results" section in `report.md`.
 5. The repo and `report.md` go back to the planning chat for review. Then either a fix prompt, or the next phase.
+
+### Dev environment
+- **Host:** Windows with **WSL2 (Ubuntu)**. The repo lives in the WSL filesystem.
+- **Editor and build:** VS Code connected to WSL, with the **PlatformIO extension installed on the WSL side**. Biruk builds, uploads and monitors from the **PlatformIO sidebar** (Project Tasks → env → General / Platform / Advanced), not from a terminal.
+- **USB:** the ESP32 reaches WSL through `usbipd-win`. The one-time setup lives in `README.md`. After that, `usbipd attach --wsl --auto-attach` keeps the board attached across resets and replugging.
+- **Git:** Biruk uses VS Code's Source Control panel.
+- **Claude Code** may use the terminal for its own builds. But every instruction it writes for Biruk (in `report.md` "How to check it", `README.md`, `hw_exp.md`) must be given as **VS Code / PlatformIO sidebar steps**, e.g. "PlatformIO sidebar → robot → General → Upload and Monitor". Terminal commands appear only in the one-time setup section of `README.md`.
 
 ### Repo files with a fixed role
 | File | Owner | Purpose |
 |---|---|---|
 | `PLAN.md` | planning chat | This file. Claude Code reads it and doesn't edit it, except to fix typos. It proposes changes in `report.md`. |
 | `CLAUDE.md` | planning chat | Standing rules Claude Code loads automatically every session |
-| `report.md` | Claude Code (+ Biruk's test results) | Running software report, newest phase at the top (format in section 12) |
+| `report.md` | Claude Code (+ Biruk's test results) | Running software report, newest phase at the top (format in section 12). Git-ignored; Biruk sends it to the planning chat directly. |
 | `hw_exp.md` | Claude Code | How to wire the hardware, generated from the actual pin and channel constants in code (section 13) |
-| `README.md` | Claude Code | Short: what this is, how to build, flash and test each environment |
+| `README.md` | Claude Code | Short: what this is, one-time setup, how to flash each environment |
 
 ### Git conventions
 - **Biruk does all git operations**: creating branches, committing, pushing, merging and tagging. Claude Code never runs `git commit`, `git push`, `git checkout -b`, `git merge` or `git tag`. Read-only commands like `git status`, `git diff` and `git log` are fine.
@@ -161,7 +168,8 @@ This replaces the old `deg2pulse` + `3000 - …` + `T2/T3/T4offset` + `calibrati
 - **C++17, Arduino framework.** No exceptions. No heap allocation after `setup()`. No `String` in hot paths; use fixed buffers with `snprintf`.
 - **Units in names:** `_deg`, `_mm`, `_us`, `_ms`, `_hz`. All public angles are in degrees (`float`).
 - **Floats:** `float` only, never `double` (the ESP32 FPU is single precision), with `sinf`, `cosf`, `acosf`, `atan2f`. Clamp `acosf` arguments to [−1, 1] and treat an unreachable point as "keep the current angles". Never let NaN reach a servo.
-- **Hardware separation:** code in `lib/` is **pure logic**, with no Arduino, FreeRTOS or hardware headers, so it builds and tests on the PC (`native` env). Hardware and RTOS code lives in `src/`.
+- **Hardware separation:** code in `lib/` is **pure logic** (math, parsing), with no Arduino, FreeRTOS or hardware headers. Hardware and RTOS code lives in `src/`. This is for organization; we don't write unit tests.
+- **Testing philosophy:** the robot is the test. Each phase gets a short hands-on check on the hardware (section 11). No unit-test suites, golden files or edge-case coverage. A serial debug command is worth more than a test.
 - **Constants:** every pin, channel, timing value and limit lives in `config.h` or `calibration.h`. No magic numbers in logic files.
 
 ### Documentation (required)
@@ -175,10 +183,10 @@ This replaces the old `deg2pulse` + `3000 - …` + `T2/T3/T4offset` + `calibrati
 
 ```
 HEXAPOD_ESP32/
-├── platformio.ini                  # envs: robot, remote, servo_center, pca_cal, native  (section 8)
+├── platformio.ini                  # envs: robot, remote, servo_center, pca_cal  (section 8)
 ├── PLAN.md                         # this file
 ├── CLAUDE.md                       # standing rules for Claude Code
-├── README.md                       # build / flash / test quick reference
+├── README.md                       # one-time setup + how to flash each env
 ├── report.md                       # Claude Code's running software report
 ├── hw_exp.md                       # hardware wiring explanation (generated from code constants)
 ├── .gitignore                      # adds legacy/
@@ -195,7 +203,7 @@ HEXAPOD_ESP32/
 ├── include/
 │   └── README                      # (PlatformIO default, leave)
 │
-├── lib/                            # PURE LOGIC: no Arduino/RTOS includes; unit-tested on native
+├── lib/                            # PURE LOGIC: no Arduino/RTOS includes
 │   ├── protocol/
 │   │   ├── protocol.h              # key names, Gait / JMode enums, string<->enum helpers
 │   │   ├── protocol.cpp
@@ -244,15 +252,7 @@ HEXAPOD_ESP32/
 │       ├── servo_center/main.cpp   # env: servo_center  (the existing centering sketch, moved here)
 │       └── pca_cal/main.cpp        # env: pca_cal  (measure PCA9685 pulse with pulseIn, find osc freq)
 │
-├── scripts/
-│   └── gen_golden.py               # runs legacy IK/parser under desktop Python -> test/golden/*.h
-│
-└── test/                           # native unit tests (Unity)
-    ├── golden/                     # generated expected values (committed)
-    ├── test_kinematics/test_main.cpp
-    ├── test_servo_math/test_main.cpp
-    ├── test_interpolator/test_main.cpp
-    └── test_command_parser/test_main.cpp
+└── test/                           # Phase 0 tests only (protocol, robot_state). No new tests.
 ```
 
 ---
@@ -301,7 +301,7 @@ Port of `parse_and_update()`.
 ### `src/robot/servo_out`
 The only file that touches servo hardware.
 - **First action at boot:** send "all outputs off" (ALL_LED_OFF) to the PCA9685 over I2C. This covers an ESP32 reset while the PCA keeps power and keeps driving its last pulses. OE on GPIO27 is a second safeguard.
-- **Per-joint mechanical limits:** every pulse is clamped to that joint's measured min/max angle (from `calibration.h`, measured in Phase 2), and also to 500–2500 µs.
+- **Per-joint mechanical limits:** every pulse is clamped to that joint's measured min/max angle (from `calibration.h`, measured in Phase 1), and also to 500–2500 µs.
 - **PCA9685:** Adafruit driver, 50 Hz, `setOscillatorFrequency(PCA_OSC_HZ)` with the value measured in `pca_cal`.
 - **Direct servos:** GPIO25/26 via ESP32Servo (the same library the trims were measured with).
 - **`writeAll(angles[6][3])`:** converts each angle with `servo_math`.
@@ -331,7 +331,7 @@ A 100 Hz loop that calls `active->update(now)`. On a gait change it calls `exit(
   - When `speed ≤ 0` and the legs are mid-step (frames 0 or 2), finish the step at speed 25.
   - When `speed ≤ 0` and the legs are grounded (frames 1 or 3), stop lifting and hold, with all feet down and the body shifted by −dx/−dy.
   - Document any deviation from this.
-- **`gait_ce`:** maps `ce_value` 0..100 from the collapse pose to femur 0 / tibia 0, coxa 0. The collapse pose is the legacy femur 94 / tibia −113, **limited to the mechanical limits measured in Phase 2**. A new `ce_value` mid-move simply retargets. It **must go through the interpolator** (the Python snapped instantly and relied on USC-1 smoothing). Values are clamped by `servo_math`.
+- **`gait_ce`:** maps `ce_value` 0..100 from the collapse pose to femur 0 / tibia 0, coxa 0. The collapse pose is the legacy femur 94 / tibia −113, **limited to the mechanical limits measured in Phase 1**. A new `ce_value` mid-move simply retargets. It **must go through the interpolator** (the Python snapped instantly and relied on USC-1 smoothing). Values are clamped by `servo_math`.
 - **`gait_wave`:** one implementation, with the waving leg as a parameter (wavl = leg 4, wavr = leg 5). It ends by switching to WALK, as in the Python.
 - **`gait_leg`:** bounds-check `leg_num` (0–5).
 - **ROLL:** not ported. If received, it's treated as STOP and logged.
@@ -369,7 +369,7 @@ Port of `sender.py`, with the **same messages and the same button mapping**:
 | `remote` | `src/remote/` + `lib/protocol` | |
 | `servo_center` | `src/tools/servo_center/` | ESP32Servo |
 | `pca_cal` | `src/tools/pca_cal/` | Adafruit PWM Servo Driver |
-| `native` | `lib/` + `test/` | Host unit tests (Unity) |
+| `native` | `lib/` + `test/` | Kept from Phase 0 only. Not required, not extended. |
 
 - Use `build_src_filter` per env, for example `+<robot/>`.
 - **Keep the platform that currently builds** (from the existing `platformio.ini`) and **pin** the platform and library versions. Record the versions in `report.md`.
@@ -435,18 +435,16 @@ Port of `sender.py`, with the **same messages and the same button mapping**:
 
 ## 11. Phases
 
-Each phase ends with native tests passing, `report.md` updated, and Biruk's hardware checks done. **All motion tests are done with the robot lifted** (body on a stand, feet off the table) until Phase 5.
+Each phase ends when every env it touches builds, `report.md` is updated, and Biruk's hands-on check passes. **The robot stays lifted** (body on a stand, feet off the table) until Phase 3.
 
-| Phase | Deliverable | Hardware check (Biruk) |
+| Phase | Deliverable | Hands-on check (Biruk) |
 |---|---|---|
-| **0. Scaffold** | Folder tree, `platformio.ini` envs, `CLAUDE.md`, `.gitignore` (legacy/), empty `report.md`/`hw_exp.md` skeletons, `docs/protocol.md` from the Python, move the centering sketch to `tools/servo_center`, `lib/protocol` + `robot_state.h` | All envs build. `servo_center` still works. |
-| **1. Power + PCA** | `pca_cal` tool; `hw_exp.md` power and PCA wiring sections | Wire power per `hw_exp.md`; measure both buck outputs (5.0–5.3 V) with no load; run `pca_cal` and record the oscillator value |
-| **2. Servo layer** | `servo_math` (+ tests), `calibration.h` (trims + per-joint mechanical limits), `servo_out` (ALL_LED_OFF at boot, clamps), soft start, a minimal robot `main` that holds the reference pose; serial commands `servo <leg> <joint> <deg>`, `jog <leg> <joint> <±deg>` and `pose ref` | Every joint sits in its reference pose; each joint moves the right way for + angles; nothing snaps at power-on; **measure mechanical limits**: jog each femur up and each tibia inward in 2° steps until contact or strain, and record the last safe angle |
-| **3. Kinematics** | `kinematics` + golden tests from `scripts/gen_golden.py`; serial command `foot <leg> <x> <y> <z>` | Commanded foot positions look right on each leg |
-| **4. Motion + comms** | `interpolator` (+ tests), `motion_task`, `comms`, `command_parser` (+ tests), `command_task`, failsafe | Stand/sit via serial; smooth moves; type protocol lines in the serial monitor; **existing Python remote** drives shift/tilt; failsafe triggers when the remote is switched off |
-| **5. Gaits** | gait task + STOP, CE, WALK, wave, LEG | Lifted: each gait looks right. Then on the floor: walk, steer, sides, height modes |
-| **6. Remote port** | `src/remote` in C++ | Same behavior as the Python remote, with no button re-trigger |
-| **7. Tune + tidy** | Tuning of speed/espi/smoothing, docs pass, `v1.0` tag | Walks reliably across one full battery charge |
+| **0. Scaffold** ✅ | Folder tree, envs, `lib/protocol`, `robot_state.h`, docs skeletons | `servo_center` still works; `robot` prints its banner and MAC |
+| **1. Servos** | `pca_cal` tool; `hw_exp.md` power + PCA wiring; `calibration.h` (trims + per-joint mechanical limits); `servo_math`; `servo_out` (ALL_LED_OFF at boot, clamps, soft start); robot `main` that holds the reference pose. Serial commands: `servo <leg> <joint> <deg>`, `jog <leg> <joint> <±deg>`, `pose ref`, `limits` (print table) | Wire power, check both buck outputs read about 5 V; run `pca_cal` and note the value; every joint sits in its reference pose, nothing snaps at power-on; + moves the right way; jog each femur up and each tibia in (2° steps) to find the last safe angle and report it |
+| **2. Stand + move** | `kinematics`, `interpolator`, `motion_task`, `command_parser`, `comms` (USB Serial only), `command_task`. Serial commands: `foot <leg> <x> <y> <z>`, `stand`, `sit`; plus protocol lines (`J_mode:shift;J_XY:30|0`) typed in the monitor | Stand and sit smoothly; shift and tilt by typed messages look right; a `foot` command puts the foot roughly where expected |
+| **3. Walk** | ESP-NOW receive + failsafe; `gait_task` + STOP, WALK, CE, wave, LEG | With the **existing Python remote**: lifted first, then on the floor. Walk, steer, sides, height modes, collapse/expand, waves. Switch the remote off mid-walk and the robot stops |
+| **4. Remote** | `src/remote` in C++ (same messages, edge-detected buttons) | Behaves like the Python remote; holding a button doesn't re-trigger |
+| **5. Tune** | Tuning of speed / espi / smoothing, docs tidy-up, `v1.0` | Walks reliably across one full battery charge |
 
 **After v1.0:** battery voltage monitoring, BLE phone app (pinned), new gaits, camera/speaker/mic (would need another board, e.g. an ESP32-S3/CAM).
 
@@ -454,7 +452,7 @@ Each phase ends with native tests passing, `report.md` updated, and Biruk's hard
 
 ## 12. `report.md` format
 
-Newest phase on top. Keep each entry short.
+Newest phase on top. **Keep each entry short: a page, not an essay.**
 
 ```markdown
 ## Phase N — <title>   (YYYY-MM-DD, branch phase-N-xxx)
@@ -464,11 +462,9 @@ Newest phase on top. Keep each entry short.
 - what + why (or "none")
 ### Behavior changes vs legacy
 - reference section 10 numbers, or new ones
-### How to test
-- build/flash commands, serial commands, expected output
-### Native test results
-- N passed / M failed (+ names of failures)
-### Hardware test results   ← filled in by Biruk
+### How to check it
+- PlatformIO sidebar steps (env → task), what to type in the serial monitor, what should happen
+### Hands-on results   ← filled in by Biruk
 - …
 ### Proposed commits   ← Biruk commits and pushes these
 1. `phase N: <what>` — files: …
@@ -511,5 +507,5 @@ Claude Code generates this from the real constants in `config.h`, `calibration.h
 - [ ] Biruk: decide which physical leg is leg 0 and mark it on the body
 - [ ] Phase 1: PCA9685 oscillator value
 - [ ] Biruk: PCA9685 OE-to-GND resistance; whether the ESP32 board has a USB diode
-- [ ] Phase 2: per-joint mechanical limits
+- [ ] Phase 1: per-joint mechanical limits
 - [ ] Phase 5: retune `espi`, speed mapping and smoothing on the real robot
