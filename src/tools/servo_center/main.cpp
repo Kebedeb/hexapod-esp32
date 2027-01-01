@@ -1,12 +1,26 @@
+/**
+ * @file main.cpp  (env: servo_center)
+ * @brief Bench tool: center one servo and find its trim / direction from the serial monitor.
+ *
+ * Owns:       one servo signal pin (SERVO_PIN) and the USB serial port.
+ * Depends on: Arduino core, ESP32Servo.
+ * Replaces:   nothing in legacy/. This is the original src/main.cpp of this repo, moved here.
+ *
+ * The PLAN.md section 4 trims were measured with this sketch, so keep its pulse behavior as is.
+ * It drives the servo to CENTER_US as soon as it boots: plug in only the servo being centered.
+ */
 #include <Arduino.h>
 #include <ESP32Servo.h>
+
+// ======== CHANGE THIS to the GPIO the servo signal wire is plugged into ========
+const int SERVO_PIN = 13;      // default GPIO13 (board label D13 / G13 / 13)
+// ===============================================================================
 
 // ---- CHANGE THIS to match the servo you plugged in (only changes the printed guide) ----
 enum Joint { COXA, FEMUR, TIBIA };
 const Joint JOINT = COXA;      // COXA, FEMUR or TIBIA
 
-// ---- Wiring ----
-const int SERVO_PIN   = 13;    // GPIO13 (board label D13 / G13 / 13)
+// ---- Pulse settings ----
 const int CENTER_US   = 1500;
 const int STEP_US     = 5;
 const int DIR_TEST_US = 150;
@@ -16,6 +30,7 @@ const float US_PER_DEG = 2000.0f / 180.0f;   // 11.11 us per degree
 Servo servo;
 int pulse = CENTER_US;
 
+/** Print the centering instructions for JOINT and the key list. Call from setup()/loop() only. */
 void printGuide() {
   Serial.println();
   Serial.println("==== Servo centering ====");
@@ -38,12 +53,14 @@ void printGuide() {
   Serial.println();
 }
 
+/** Print the current pulse (us) and its trim from CENTER_US (us and degrees). Call from setup()/loop() only. */
 void printStatus() {
   int trim = pulse - CENTER_US;
   Serial.printf("pulse = %d us   trim = %+d us  (%+.1f deg)\n",
                 pulse, trim, trim / US_PER_DEG);
 }
 
+/** Arduino entry point: start serial, attach the servo and drive it to CENTER_US. */
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -57,6 +74,7 @@ void setup() {
   printStatus();
 }
 
+/** Arduino loop: handle one key press (c, +, -, d, p) per call. */
 void loop() {
   if (!Serial.available()) return;
   char k = Serial.read();

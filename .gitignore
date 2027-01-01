@@ -3,3 +3,8 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+legacy/
+report.md
+hw_exp.md
+PLAN.md
