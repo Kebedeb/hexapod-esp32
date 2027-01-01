@@ -5,7 +5,7 @@ This is the text protocol between the remote and the robot. It was derived from
 `legacy/remote_py/sender.py`; the numeric examples come from running the legacy parser on a PC.
 
 - **Legacy** is what the MicroPython firmware does today.
-- **New** is what `PLAN.md` specifies for the C++ port. The parser itself arrives in Phase 4.
+- **New** is what `PLAN.md` specifies for the C++ port. The parser arrives in Phase 2 and ESP-NOW in Phase 3.
 
 The strings live in one place in code: `lib/protocol/protocol.h`.
 
@@ -30,26 +30,24 @@ Pairs are applied left to right, so `J_mode:tilt;J_XY:0|50` uses tilt for that `
 
 ## 2. Keys
 
-**Neither firmware enforces the ranges below yet.** Legacy stores whatever arrives. "Range" means
-the values that make sense, from the legacy code or from `PLAN.md`. Limits for the new parser are
-an open question in `report.md`.
+"Range" is what the **new** parser allows: values outside it are clamped, and the clamp is reported so it can be logged. Legacy has no limits and stores whatever arrives.
 
 | Key | Type | Range | Default | Effect on the robot |
 |---|---|---|---|---|
 | `gait` | enum | `STOP` `WALK` `CE` `LEG` `ROLL` `wavl` `wavr` | `STOP` | Selects the active gait (section 3) |
 | `J_mode` | enum | `steer` `sides` `shift` `tilt` | `steer` | Selects how later `J_XY` messages are used (section 4). Moves nothing by itself |
-| `J_XY` | int`\|`int | −100..100 each | none | Joystick position, x right and y forward. Sets several fields at once (section 4). Not stored |
+| `J_XY` | int`\|`int | −100..100 each (radius clamped to 100) | none | Joystick position, x right and y forward. Sets several fields at once (section 4). Not stored |
 | `speed` | int, % | 0..100 | 0 | Walking speed. 0 means stand and follow the target smoothly. 1 → 10 substeps per frame, 100 → 1 substep |
-| `turn_angle` | number, deg | −10..10 from the joystick | 0 | Turn per step in WALK |
-| `dx`, `dy` | number, mm | −45..45 from the joystick | 0 | WALK: stride at speed > 0, body shift at speed 0 |
-| `rx`, `ry` | number, slope in % | −35..35 from the joystick | 0 | Body tilt. Foot z changes by `rx/100` per mm of x and `ry/100` per mm of y |
-| `rz` | number, deg | not defined | 0 | Body yaw: rotates all foot positions. The remote never sends it |
-| `spread` | int, mm | 85..110 from the remote | 115 | Foot distance from the body center |
-| `height` | int, mm | 80..150 from the remote | 120 | Body height above the feet |
-| `raise` | int, mm | 40..80 from the remote | 55 | How high a foot lifts in a step |
-| `ce_value` | int, % | 0..100 | 100 | CE only. 0 = collapsed (femur 94°, tibia −113°), 100 = expanded (femur 0°, tibia 0°), linear between. Coxa stays at 0° |
-| `espi` | int, ms | above 0 | 90 | Duration of one interpolation substep |
-| `servoi` | int, ms | above 0 | 150 | **Legacy:** move time sent to the USC-1 controller (`T150`). **New:** accepted and ignored |
+| `turn_angle` | number, deg | −30..30 (joystick gives −10..10) | 0 | Turn per step in WALK |
+| `dx`, `dy` | number, mm | −60..60 (joystick gives −45..45) | 0 | WALK: stride at speed > 0, body shift at speed 0 |
+| `rx`, `ry` | number, slope in % | −50..50 (joystick gives −35..35) | 0 | Body tilt. Foot z changes by `rx/100` per mm of x and `ry/100` per mm of y |
+| `rz` | number, deg | −30..30 | 0 | Body yaw: rotates all foot positions. The remote never sends it |
+| `spread` | int, mm | 70..140 (remote sends 85..110) | 115 | Foot distance from the body center |
+| `height` | int, mm | 60..160 (remote sends 80..150) | 120 | Body height above the feet |
+| `raise` | int, mm | 0..90 (remote sends 40..80) | 55 | How high a foot lifts in a step |
+| `ce_value` | int, % | 0..100 | 100 | CE only. 0 = collapsed (femur 94°, tibia −113°), 100 = expanded (femur 0°, tibia 0°), linear between. Coxa stays at 0°. **New:** the collapsed pose is also limited to the mechanical limits measured in Phase 1 |
+| `espi` | int, ms | 20..500 | 90 | Duration of one interpolation substep |
+| `servoi` | int, ms | – | 150 | **Legacy:** move time sent to the USC-1 controller (`T150`). **New:** accepted and ignored |
 | `leg_num` | int | 0..5 | 0 | LEG only: which leg to move |
 | `coxa` | int, deg | −29..29 (IK limit) | 0 | LEG only: joint angle |
 | `femur` | int, deg | −70..90 (IK limit) | 0 | LEG only: joint angle |
@@ -58,14 +56,13 @@ an open question in `report.md`.
 Notes:
 
 - Legacy also accepts and stores `J_x` and `J_y`, but nothing reads them. They're dropped in the new firmware.
-- LEG doesn't apply the IK limits in legacy.
 - `motion_smooth_rate` isn't a key. It's changed as a side effect of `shift` and `tilt`.
 
 ## 3. Gaits
 
 | Value | What it does |
 |---|---|
-| `STOP` | Holds the current pose |
+| `STOP` | Holds the current pose. This is the gait at power-on |
 | `WALK` | Tripod gait. At speed 0 it stands, and applies body shift and tilt |
 | `CE` | Collapse/expand, controlled by `ce_value` |
 | `LEG` | Moves one leg using `leg_num`, `coxa`, `femur`, `tibia` |
@@ -97,6 +94,10 @@ A dash means the field **keeps its previous value**.
 | `sides` | X · 0.45 | Y · 0.45 | – | – | radius | 0 | – |
 | `shift` | X · 0.45 | Y · 0.45 | – | – | 0 | 0 | 0.35 |
 | `tilt` | – | – | X · 0.35 | Y · 0.35 | 0 | 0 | 0.55 |
+
+### Leaving a mode
+
+**New:** leaving `tilt` sets `rx` and `ry` to 0, and leaving `shift` sets `dx` and `dy` to 0. Legacy keeps the old values, so the robot could walk tilted.
 
 ### What the legacy rounding does
 
@@ -164,18 +165,15 @@ Numbers match `PLAN.md` section 10.
 | 3 | Joystick angle rounded to whole radians, 7 directions | Continuous angle |
 | 4 | Negative and decimal values were stored as strings. A decimal such as `height:12.5` then crashed the thread that used it | Typed parsing. Negatives and decimals are valid; junk is rejected |
 | 5 | CE and ROLL snapped angles instantly | CE is interpolated; ROLL is removed |
-| 6 | No link-loss handling for ESP-NOW: the last command keeps running | Failsafe: no message for 500 ms → `STOP`. A gait must be sent again to resume |
+| 6 | No link-loss handling for ESP-NOW: the last command keeps running | Failsafe, see #12 |
 | 7 | Busy loops in the gaits | State machines with ticks |
 | 8 | Buttons re-trigger while held | Edge-detected, with 30 ms debounce |
 | 9 | Servo smoothing done by the USC-1 (`T150`) | Done in `motion_task` |
+| 10 | `rx`/`ry` stay set after leaving tilt, and `dx`/`dy` after leaving shift | Reset when leaving that mode |
+| 11 | No range checks | Clamped to the ranges in section 2 |
+| 12 | Link loss ignored | Failsafe: no message for 500 ms sets `speed`, `dx`, `dy` and `turn_angle` to 0. Gait, height, spread and tilt stay. The next message resumes control, with no need to resend the gait |
 
-### Other legacy behavior that section 10 doesn't cover
-
-These were found while writing this document. Their new behavior isn't decided; see "Open questions" in `report.md`.
-
-- **Tilt sticks.** Only `tilt` mode writes `rx`/`ry`, and no other mode clears them. Switching from tilt to steer while the stick is pushed leaves the robot walking tilted.
-- **Shift sticks.** In the same way, `dx`/`dy` keep their last value when switching from shift to tilt.
-- **Collapse starts by expanding.** b0 sends `gait:CE` before `ce_value:5`, so CE runs briefly with the old `ce_value` of 100.
+**Collapse starts by expanding.** b0 sends `gait:CE` before `ce_value:5`, so CE first heads for the old value of 100. In the new firmware CE is interpolated, and a new `ce_value` mid-move simply changes the target.
 
 ## 7. Sending decimals
 
