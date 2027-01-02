@@ -2,7 +2,7 @@
 
 C++ firmware (PlatformIO, Arduino framework) for the KULYA hexapod robot and its remote. It's a port of the original MicroPython firmware to new hardware: a PCA9685 plus 2 servos driven directly by the ESP32.
 
-**Status:** Phase 0, scaffold. The robot doesn't move yet.
+**Status:** Phase 1. The robot powers its servos into the reference pose and holds it.
 
 | File | What's in it |
 |---|---|
@@ -15,7 +15,7 @@ C++ firmware (PlatformIO, Arduino framework) for the KULYA hexapod robot and its
 
 Do the one-time setup below first. Then, in VS Code:
 
-1. **Unplug the ESP32's 5V connector**, then plug in USB. Never have both connected.
+1. **Unplug the ESP32's 5V connector.** For the robot, switch the battery on next. Plug in USB last. Never have USB and the 5V connector in together.
 2. Connect only the board you want to flash.
 3. Click the PlatformIO icon in the sidebar, then **Project Tasks → (env) → General → Upload and Monitor**.
 

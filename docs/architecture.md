@@ -1,7 +1,7 @@
 # Robot firmware architecture
 
-> **Skeleton, to be filled as phases land.** Taken from `PLAN.md` sections 7 and 9. Nothing here is
-> implemented yet: the Phase 0 robot firmware only prints a banner and its MAC address.
+> **Skeleton, to be filled as phases land.** Taken from `PLAN.md` sections 7 and 9. Phase 1
+> implements the servo output and boot steps 1–6, run from `setup()` and `loop()` with no tasks yet.
 
 ## Tasks
 
@@ -29,7 +29,7 @@ USB Serial lines ────┘                    (parser)        (mutex)     
 
 1. I2C starts, and the **first command sent is "all outputs off"** (ALL_LED_OFF). The PCA9685 keeps driving its last pulses if only the ESP32 resets.
 2. OE goes HIGH, as a second safeguard.
-3. Serial starts, then the banner and MAC print. *(Phase 0 does only this step.)*
+3. Serial starts, then the banner and MAC print.
 4. The PCA9685 is configured (50 Hz, measured oscillator value).
 5. Legs are initialized to the reference pose.
 6. `softStart()` runs: one servo about every 80 ms, each at its reference-pose pulse.
