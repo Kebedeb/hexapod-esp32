@@ -24,6 +24,13 @@ Read `PLAN.md` before doing anything. It is the source of truth.
  
 ## Reporting
 - At the end of every task, update `report.md` using the format in PLAN.md section 12, with the newest entry on top.
+- Entries are **SHORT** and have only these parts:
+  1. What changed (a few bullets)
+  2. Wiring changes (yes/no; if yes, "see hw_exp.md")
+  3. What Biruk does: press the upload arrow, then what the robot should do. Mention the serial monitor (plug icon) only if it's actually needed.
+  4. Proposed commits
+  5. Questions (only if blocking)
+- Biruk only uses the **upload arrow** and, optionally, the **serial monitor**. Don't ask him to run tools, tests, or other envs unless there is no other way.
 - If any pin, channel, power or wiring detail changes, update `hw_exp.md` in the same commit.
  
 ## Code rules

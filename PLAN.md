@@ -452,26 +452,24 @@ Each phase ends when every env it touches builds, `report.md` is updated, and Bi
 
 ## 12. `report.md` format
 
-Newest phase on top. **Keep each entry short: a page, not an essay.**
+Newest phase on top. Entries are **SHORT** and have only these parts:
 
 ```markdown
 ## Phase N — <title>   (YYYY-MM-DD, branch phase-N-xxx)
-### Done
-- bullet per change, with file paths
-### Deviations from PLAN.md
-- what + why (or "none")
-### Behavior changes vs legacy
-- reference section 10 numbers, or new ones
-### How to check it
-- PlatformIO sidebar steps (env → task), what to type in the serial monitor, what should happen
-### Hands-on results   ← filled in by Biruk
-- …
-### Proposed commits   ← Biruk commits and pushes these
+### What changed
+- a few bullets
+### Wiring changes
+- no, or: yes, see hw_exp.md
+### What Biruk does
+- press the upload arrow, then what the robot should do
+- mention the serial monitor (plug icon) only if it's actually needed
+### Proposed commits
 1. `phase N: <what>` — files: …
-2. …
-### Open questions for the planning chat
-- …
+### Questions
+- only if blocking; otherwise leave this part out
 ```
+
+Biruk only uses the **upload arrow** and, optionally, the **serial monitor**. Don't ask him to run tools, tests, or other envs unless there is no other way.
 
 ---
 
