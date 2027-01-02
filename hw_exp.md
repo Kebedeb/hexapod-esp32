@@ -1,64 +1,51 @@
 # Hardware wiring
 
 **What changed (newest first)**
-- 2026-12-31, Phase 0.1: the ESP32 5V feed has its own JST connector. The remote's 5 V goes to VIN. Outputs are also switched off over I2C at boot.
-- 2026-12-25, Phase 0: first version, copied from `PLAN.md` section 3.
+- 2027-01-01, Phase 1: full wiring guide for the servos. Pins and channels match `src/robot/config.h`.
+- 2026-12-31, Phase 0.1: the ESP32 5V feed has its own plug.
+- 2026-12-25, Phase 0: first version.
 
-> **Nothing here has been verified on hardware yet, except the `servo_center` pin.** Each section says "verified in phase N" or "planned". From Phase 1 on, this file is generated from the constants in `src/robot/config.h`, `src/robot/calibration.h` and `src/remote/config.h`, which don't exist yet.
-
-## Safety checklist (before every first power-on)
-
-- [ ] Horns are on.
-- [ ] The robot is lifted: body on a stand, feet off the table.
-- [ ] Both buck outputs have been measured **with no load**, and read 5.0–5.3 V.
-- [ ] Polarity has been checked at every connection: battery, both bucks, PCA9685 V+, ESP32 5V/VIN, both capacitors.
-- [ ] All grounds are connected together.
-- [ ] USB is unplugged before the ESP32's 5V connector goes in.
-- [ ] You can reach the power switch.
+Status: the robot wiring below is for Phase 1 and **not yet verified on hardware**. Do all of it with the battery disconnected.
 
 ---
 
 # Robot
 
-## Power wiring — planned (Phase 1)
+## 1. Number the legs
+
+- **If you numbered the legs when you measured the trims, keep those numbers.** Each trim belongs to one physical leg.
+- Otherwise, pick any leg as leg 0.
+- Count **counterclockwise, seen from above**: 0, 1, 2, 3, 4, 5. Mark the numbers on the body.
+
+## 2. Power
 
 ```
-2S 18500 pack ─► 8.4 V USB-C charger / protection ─► switch ─┬─► Buck #1 (5 V) ─► PCA9685 V+ terminal ─► 16 servos
-(7.4 V nominal,                                              │
- 8.4 V full)                                                 └─► Buck #2 (5 V) ─┬─► JST connector ─► ESP32 5V/VIN pin
-                                                                                └─► 2 direct servos (leg 5 femur, tibia)
-ESP32 3.3 V pin ─► PCA9685 VCC (logic)
+battery (2S) ─► 8.4 V charge board ─► switch ─┬─► Mini560 #1 (5 V) ─► PCA9685 V+ terminal (16 servos)
+                                              │
+                                              └─► Mini560 #2 (5 V) ─┬─► 2 direct servos (leg 5 femur, tibia)
+                                                                    └─► own plug ─► ESP32 5V/VIN pin
 ```
 
-- **Never connect USB and the ESP32's 5V connector at the same time.** Unplug the JST before plugging in USB. This applies until we confirm the board has a USB diode.
-- The direct servos have their own connection to buck #2, so they stay powered when the JST is unplugged.
-- Both bucks are Mini560 5 V modules: about 3 A continuous without a heatsink, 5 A peak.
-- **Low battery:** the Mini560 needs about 2 V of headroom. Below about 7 V at the pack, the 5 V rails sag.
-- **PCA9685 VCC and V+ are different pins.** VCC is 3.3 V logic. V+ is the 5 V servo supply.
+- [ ] Battery → charge board → switch → inputs of both Mini560s.
+- [ ] Mini560 #1 output → PCA9685 **V+ screw terminal**.
+- [ ] Mini560 #2 output → red wires of the 2 direct servos.
+- [ ] Mini560 #2 output → ESP32 **5V/VIN** pin, **through its own plug**. Unplug it whenever USB is connected.
+- [ ] One 1000 µF capacitor across each Mini560's 5 V output. The striped leg goes to ground.
+- [ ] All grounds joined: both Mini560s, PCA9685, ESP32 and the 2 direct servos.
 
-## Ground and capacitors — planned (Phase 1)
+## 3. PCA9685 to ESP32
 
-- Connect all grounds together: both bucks, the PCA9685, the ESP32 and the direct servos.
-- Put one 1000 µF capacitor across each 5 V servo rail. Watch the polarity.
-
-## PCA9685 — planned (Phase 1)
-
-I2C address 0x40, 400 kHz.
-
-| PCA9685 pin | Connects to |
+| PCA9685 pin | ESP32 |
 |---|---|
-| VCC | ESP32 3.3 V |
-| V+ | Buck #1, 5 V |
-| GND | common ground |
+| VCC | **3.3V** (never 5 V) |
+| GND | GND |
 | SDA | GPIO21 |
 | SCL | GPIO22 |
-| OE | GPIO27, active low. Held HIGH until the firmware is ready, so the outputs stay off |
+| OE | GPIO27 |
 
-**Two things keep the servos off at boot.** The firmware first sends "all outputs off" (ALL_LED_OFF) over I2C, because the PCA9685 keeps driving its last pulses if only the ESP32 resets. OE is the second safeguard.
+VCC powers the chip. V+ powers the servos. They are different pins.
 
-Still to measure: the resistance from OE to GND on the PCA9685 board, with the power off (`PLAN.md` section 14).
-
-## Servo channel map — planned (Phase 1)
+## 4. Servos
 
 | Leg | Coxa | Femur | Tibia |
 |---|---|---|---|
@@ -69,48 +56,48 @@ Still to measure: the resistance from OE to GND on the PCA9685 board, with the p
 | 4 | PCA 12 | PCA 13 | PCA 14 |
 | 5 | PCA 15 | **GPIO25** | **GPIO26** |
 
-Legs are numbered counterclockwise seen from above, 60° apart. Which physical leg is leg 0 is still open (`PLAN.md` section 14).
+- **On the PCA9685:** brown wire on GND, red on V+, orange on PWM. Check the labels on the board.
+- **The 2 direct servos:** orange to the GPIO, red to Mini560 #2, brown to ground. Don't power them from an ESP32 pin.
 
-## Direct servo pins — planned (Phase 1)
+## 5. Before you power on
 
-| Servo | Signal | Power |
-|---|---|---|
-| Leg 5 femur | GPIO25 | Buck #2, 5 V |
-| Leg 5 tibia | GPIO26 | Buck #2, 5 V |
+- [ ] With the PCA9685, servos and ESP32 **not yet connected to the Mini560 outputs**, switch on. Both outputs read about 5 V. Switch off, then connect them.
+- [ ] Plus and minus are right at the battery, both Mini560s, V+, the ESP32 plug and both capacitors.
+- [ ] The horns are on.
+- [ ] **The robot is lifted**, with its feet off the table and the legs free to move. Hands clear: each servo can jump as it turns on.
+- [ ] You can reach the switch.
 
-Don't use GPIO14 for a servo: it emits PWM at boot.
+## 6. Power-on order
 
-## Status LED — planned (Phase 3)
+| | Order |
+|---|---|
+| **With USB** (uploading) | ESP32 5V plug **out** → battery switch **on** → USB in → upload |
+| **On battery** | USB **out** → battery switch off → ESP32 5V plug in → battery switch on |
 
-GPIO2. Blinking = no remote link. Solid = linked.
+The battery always goes on **before** USB, because the program starts as soon as USB is in. If the battery comes on later, all the servos start at once instead of one at a time. To finish, unplug USB first, then switch the battery off.
 
-## Bench tools
+## Status LED (GPIO2)
 
-| Tool | Wiring | Status |
-|---|---|---|
-| `servo_center` | One servo's signal on GPIO13, with ground shared between the servo supply and the ESP32 | In use before Phase 0; recheck in Phase 0 |
-| `pca_cal` | Jumper from the PCA9685 channel 0 signal pin to GPIO34 | planned (Phase 1) |
+| LED | Meaning in Phase 1 |
+|---|---|
+| On | Holding the pose |
+| Fast blink | The PCA9685 doesn't answer, so the servos stay off. Check VCC, GND, SDA and SCL |
+| Off | Starting up, or switched off with the `off` command |
+
+From Phase 3 on: blinking = no remote link, on = linked.
 
 ---
 
-# Remote
+# Remote — planned (Phase 4)
 
-## Power wiring — planned (Phase 4)
+1 × 18500 cell → 5 V charge/boost module → ESP32 **5V/VIN** pin. Disconnect that 5 V feed before plugging in USB.
 
-```
-1 × 18500 cell ─► 1S charge / boost module (USB-C, 5 V 2 A) ─► ESP32 5V/VIN pin
-```
-
-The same USB rule applies: disconnect the 5 V feed before plugging USB into the ESP32.
-
-## Joystick and buttons — planned (Phase 4)
-
-These pins come from `legacy/remote_py/sender.py`. Buttons use the internal pull-up and connect to ground when pressed.
+Buttons connect their pin to ground when pressed.
 
 | Input | GPIO | Function |
 |---|---|---|
-| Joystick X | 35 | ADC1, 11 dB attenuation |
-| Joystick Y | 34 | ADC1, 11 dB attenuation |
+| Joystick X | 35 | |
+| Joystick Y | 34 | |
 | b0 (stick click) | 32 | collapse / expand |
 | b1 | 14 | tilt / shift |
 | b2 | 27 | wave right leg |
@@ -118,4 +105,4 @@ These pins come from `legacy/remote_py/sender.py`. Buttons use the internal pull
 | b4 | 25 | steer / sides, and walk |
 | b5 | 33 | body height, and walk |
 
-**Which physical button is which:** not known yet. There are 6 ring buttons plus the stick click, but only 6 inputs are used, so one ring button is unwired (`PLAN.md` section 14).
+One of the 6 ring buttons is unwired. Which one is still to be confirmed.
